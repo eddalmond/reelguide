@@ -1,0 +1,11 @@
+services:
+  reelguide:
+    build: .
+    container_name: reelguide
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3456}:3456"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data

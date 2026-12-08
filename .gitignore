@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/
+.env
+facts.txt
+.DS_Store
+*.log
