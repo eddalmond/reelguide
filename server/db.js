@@ -189,9 +189,11 @@ export function computeScores({
     effectiveRating = tRating;
   } else if (tRating !== null && votes > 0) {
     effectiveRating = (tRating * votes + pRating * 10) / (votes + 10);
-  } else if (pRating >= 9.3 && sources < 3) {
-    // Unverified provider-only 9.3–10.0 ratings are overwhelmingly 1-vote flukes on TMDB
-    effectiveRating = Number((6.8 + (pRating - 9.3) * 0.4).toFixed(2));
+  } else if (pRating >= 9.0 && votes === 0 && tRating === null) {
+    // Unverified provider-only ratings >= 9.0 are overwhelmingly 1-vote flukes on TMDB.
+    // Keyed on the absence of real TMDB votes rather than source_count: multi-category
+    // IPTV duplication inflates source_count, so counting categories proved nothing.
+    effectiveRating = Number((6.8 + (pRating - 9.0) * 0.4).toFixed(2));
   }
 
   // Bayesian average: prior mean 6.3, minimum vote weight 180
@@ -202,8 +204,14 @@ export function computeScores({
     bayesian = (votes / (votes + m)) * tRating + (m / (votes + m)) * C;
   } else if (effectiveRating > 0) {
     // Provider-only score: multi-category presence (e.g., 4K + Top Movies + Genre) is a strong real-world popularity signal!
-    const suspiciousPenalty = pRating >= 9.3 && sources < 3 ? -1.4 : 0;
-    const confidence = Math.min(0.85, 0.35 + sources * 0.14);
+    // Unverified: high provider rating with no TMDB votes backing it.
+    const unverified = pRating >= 9.0 && votes === 0;
+    const suspiciousPenalty = unverified ? -1.4 : 0;
+    // Category duplication is a weak popularity signal, not a truth signal, so cap
+    // confidence much lower when nothing outside the provider corroborates the rating.
+    const confidence = unverified
+      ? Math.min(0.45, 0.25 + sources * 0.05)
+      : Math.min(0.85, 0.35 + sources * 0.14);
     bayesian = confidence * effectiveRating + (1 - confidence) * C + suspiciousPenalty;
   } else {
     bayesian = 0;

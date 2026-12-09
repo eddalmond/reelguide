@@ -500,7 +500,7 @@ export async function syncTmdbIndieGems() {
 /**
  * Full TMDB Curated + Indie/Festival + Progressive Enrichment sync
  */
-export async function syncTmdbCuratedLists({ runBackgroundTail = true, tailLimit = 600 } = {}) {
+export async function syncTmdbCuratedLists({ runBackgroundTail = true, tailLimit = 6000 } = {}) {
   const { tmdbApiKey } = getProviderConfig();
   if (!tmdbApiKey) {
     throw new Error('Add your free TMDB API key in Settings (or .env) to enable TMDB enrichment.');
@@ -589,10 +589,14 @@ export async function syncTmdbCuratedLists({ runBackgroundTail = true, tailLimit
 export async function enrichTopUnenrichedTitles(limit = 600) {
   const candidates = db
     .prepare(
-      `SELECT id, media_type, tmdb_id, provider_rating, is_trending, source_count, is_4k, is_indie, indie_tags_json
+      `SELECT id, media_type, tmdb_id, provider_rating, is_trending, source_count, is_4k, is_indie,
+              indie_tags_json, quality_score
        FROM titles
        WHERE tmdb_id IS NOT NULL AND tmdb_enriched = 0
-       ORDER BY (CASE WHEN provider_rating >= 7.0 THEN 2 ELSE 1 END) DESC,
+       ORDER BY (CASE WHEN provider_rating >= 9.0 THEN 3
+                      WHEN provider_rating >= 7.0 THEN 2
+                      ELSE 1 END) DESC,
+                quality_score DESC,
                 is_4k DESC,
                 added_at DESC,
                 provider_rating DESC
@@ -709,6 +713,49 @@ export async function enrichTopUnenrichedTitles(limit = 600) {
 
   await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
   return enrichedCount;
+}
+
+/**
+ * Drain the unenriched backlog in repeatable batches.
+ *
+ * `syncTmdbCuratedLists` only enriches a bounded tail per run. This lets the
+ * remainder be finished incrementally without refetching every curated TMDB
+ * list each time. Idempotent and safe to call repeatedly: each call picks up
+ * whatever still has tmdb_id but tmdb_enriched = 0.
+ *
+ * Returns { enriched, remaining, batches }.
+ */
+export async function drainUnenrichedBacklog({ batchSize = 2000, maxBatches = 10, onProgress = null } = {}) {
+  const countRemaining = () =>
+    db.prepare('SELECT COUNT(*) AS c FROM titles WHERE tmdb_id IS NOT NULL AND tmdb_enriched = 0').get().c;
+
+  let total = 0;
+  let batches = 0;
+  const before = countRemaining();
+
+  while (batches < maxBatches && !tmdbState.cancelRequested) {
+    const remaining = countRemaining();
+    if (remaining === 0) break;
+
+    // enrichTopUnenrichedTitles sets tmdbState.phase/progress, so reset the
+    // running flag around it to avoid colliding with a background sync.
+    const wasRunning = tmdbState.running;
+    tmdbState.running = true;
+    let done = 0;
+    try {
+      done = await enrichTopUnenrichedTitles(batchSize);
+    } finally {
+      tmdbState.running = wasRunning;
+    }
+    total += done;
+    batches += 1;
+    if (onProgress) onProgress({ batches, enriched: total, remaining: countRemaining(), startedWith: before });
+    // No progress in a batch means the rest are failing to resolve; stop
+    // rather than spin.
+    if (done === 0) break;
+  }
+
+  return { enriched: total, remaining: countRemaining(), batches };
 }
 
 /**
