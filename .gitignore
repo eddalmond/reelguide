@@ -5,3 +5,8 @@ data/
 facts.txt
 .DS_Store
 *.log
+
+# Local safety backups (not source)
+.backup-fix-*/
+*.db.bak-*
+data/
