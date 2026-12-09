@@ -5,6 +5,7 @@ import {
   Filter,
   Loader2,
   RotateCcw,
+  Skull,
   SlidersHorizontal,
 } from 'lucide-react';
 import { api } from '../api.js';
@@ -69,6 +70,7 @@ export function BrowseView({
       yearTo: '',
       only4k: '',
       onlyIndie: '',
+      trueCrime: '',
       hideWatched: listMode ? '' : 'true',
       sort: 'quality',
       page: 1,
@@ -229,6 +231,19 @@ export function BrowseView({
             }`}
           >
             Indie / Festival
+          </button>
+
+          <button
+            type="button"
+            onClick={() => updateFilter({ trueCrime: filters.trueCrime === 'true' ? '' : 'true' })}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold ring-1 transition ${
+              filters.trueCrime === 'true'
+                ? 'bg-rose-500/25 text-rose-200 ring-rose-400/50'
+                : 'bg-black/40 text-zinc-400 ring-white/10 hover:text-white'
+            }`}
+          >
+            <Skull className="h-3.5 w-3.5" />
+            True Crime
           </button>
 
           {!listMode && (

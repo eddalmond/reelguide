@@ -72,6 +72,52 @@ const SELECT_WITH_USER = `
   LEFT JOIN user_lists u ON u.canonical_key = t.canonical_key
 `;
 
+/**
+ * True crime detection.
+ *
+ * TMDB has no "True Crime" genre, so the reliable signal is the overlap of
+ * Documentary + Crime. That yields ~307 titles in the current catalog.
+ *
+ * The genre overlap alone over-collects: eco/aviation/corporate documentaries
+ * (Seaspiracy, Mayday, The Panama Papers, Poisoned) tag Crime without being
+ * true crime. Those are excluded by title so the shelf stays on-genre for
+ * someone who wants murders, not plane crashes.
+ */
+const TRUE_CRIME_EXCLUDE_TITLES = [
+  'Mayday',
+  'Air Crash Investigation',
+  'Seaspiracy',
+  'Poisoned: The Dirty Truth About Your Food',
+  'The Panama Papers',
+  'Dirty Wars',
+  'The Accountant of Auschwitz',
+  'Emanuel',
+  'Surviving the Tunisia Beach Attack',
+  'Oklahoma City Bombing: American Terror',
+  'The Anthrax Attacks: In the Shadow of 9/11',
+  '137 Shots',
+  'I Am Jane Doe',
+  'Call Her Ganda',
+  'An Open Secret',
+  'Finding Oscar',
+  'Heroin(e)',
+  'The Two Escobars',
+  'Chasing the Dragon',
+  'Idris Elba: Our Knife Crime Crisis',
+];
+
+function trueCrimeWhere(alias = 't') {
+  const notExcluded = TRUE_CRIME_EXCLUDE_TITLES.map(() => '?').join(', ');
+  return {
+    sql: `(
+      ${alias}.genres_json LIKE '%"Documentary"%'
+      AND ${alias}.genres_json LIKE '%"Crime"%'
+      AND ${alias}.title NOT IN (${notExcluded})
+    )`,
+    params: [...TRUE_CRIME_EXCLUDE_TITLES],
+  };
+}
+
 function buildBaseConditions({
   type = 'all',
   strictEnglish = false,
@@ -369,6 +415,7 @@ export function browseCatalog(query = {}) {
   const hideWatched = query.hideWatched === 'true';
   const only4k = query.only4k === 'true';
   const onlyIndie = query.onlyIndie === 'true';
+  const onlyTrueCrime = query.trueCrime === 'true';
   const q = (query.q || '').trim();
   const genre = (query.genre || '').trim();
   const minRating = Number(query.minRating || 0);
@@ -391,6 +438,11 @@ export function browseCatalog(query = {}) {
 
   if (only4k) where.push('t.is_4k = 1');
   if (onlyIndie) where.push('t.is_indie = 1');
+  if (onlyTrueCrime) {
+    const tc = trueCrimeWhere('t');
+    where.push(tc.sql);
+    params.push(...tc.params);
+  }
   if (minRating > 0) {
     where.push('t.effective_rating >= ?');
     params.push(minRating);
@@ -543,6 +595,163 @@ export function getSimilarInCatalog(titleRow, limit = 10) {
   }
 
   return found;
+}
+
+/**
+ * Dedicated True Crime tab feed: a hero plus themed shelves.
+ * All queries run through the shared trueCrimeWhere() so the tab and the
+ * Browse filter can never drift apart.
+ */
+export function getTrueCrimeHome() {
+  const strictEnglish = getSetting('strict_english_only', 'false') === 'true';
+  const hideKids = getSetting('hide_kids_default', 'false') === 'true';
+
+  const queryShelf = ({ type = 'all', extraWhere = [], extraParams = [], orderBy, limit = 18 }) => {
+    const { where, params } = buildBaseConditions({
+      type,
+      strictEnglish,
+      hideKids,
+      hideWatched: true,
+      hideDismissed: true,
+    });
+    const tc = trueCrimeWhere('t');
+    where.push(tc.sql);
+    params.push(...tc.params);
+    where.push(...extraWhere);
+    params.push(...extraParams);
+    const sql = `${SELECT_WITH_USER} WHERE ${where.join(' AND ')} ORDER BY ${orderBy} LIMIT ?`;
+    return db.prepare(sql).all(...params, limit).map((r) => serializeTitle(r));
+  };
+
+  // Hero: high-rated true crime with artwork, preferring series (the genre's strength)
+  const heroPool = queryShelf({
+    extraWhere: ['t.backdrop_url IS NOT NULL', 't.effective_rating >= 7.3'],
+    orderBy: "CASE WHEN t.media_type = 'series' THEN 0 ELSE 1 END, t.quality_score DESC, t.tmdb_votes DESC",
+    limit: 12,
+  });
+  const hero = heroPool.length ? heroPool[Math.floor(Math.random() * Math.min(heroPool.length, 6))] : null;
+
+  const shelves = [];
+  // Deduplicate themed shelves against the main two, so the rail doesn't repeat
+  // the same titles under different headings.
+  const seen = new Set();
+
+  const push = (id, title, subtitle, items) => {
+    if (!items.length) return;
+    shelves.push({ id, title, subtitle, items, browseParams: { trueCrime: 'true', sort: 'quality' } });
+    for (const it of items) seen.add(it.id);
+  };
+
+  const queryExcluding = (opts) =>
+    queryShelf({ ...opts, limit: (opts.limit || 18) + seen.size }).filter((it) => !seen.has(it.id)).slice(0, opts.limit || 18);
+
+  push(
+    'tc-series',
+    'Binge the Case',
+    'True crime series — multi-part investigations',
+    queryShelf({
+      extraWhere: ["t.media_type = 'series'"],
+      orderBy: 't.quality_score DESC, t.effective_rating DESC, t.year DESC',
+    })
+  );
+
+  push(
+    'tc-films',
+    'Feature-Length Cases',
+    'True crime documentaries you can finish tonight',
+    queryShelf({
+      extraWhere: ["t.media_type = 'movie'"],
+      orderBy: 't.quality_score DESC, t.effective_rating DESC, t.year DESC',
+    })
+  );
+
+  push(
+    'tc-british',
+    'British Cases',
+    'Home-grown investigations',
+    queryExcluding({
+      extraWhere: [
+        `(t.original_language = 'en' AND (
+          t.title LIKE '%British%' OR t.title LIKE '%UK%' OR t.title LIKE '%Britain%'
+          OR t.title LIKE '%Police Custody%' OR t.title LIKE '%West%'
+          OR t.title LIKE '%Yorkshire%' OR t.title LIKE '%London%'
+          OR t.overview LIKE '%United Kingdom%' OR t.overview LIKE '%British%'
+        ))`,
+      ],
+      orderBy: 't.quality_score DESC, t.effective_rating DESC',
+    })
+  );
+
+  push(
+    'tc-serial',
+    'Serial Killers & Manhunts',
+    'Hunters, profilers and the people they chased',
+    queryExcluding({
+      extraWhere: [
+        `(t.title LIKE '%Serial Killer%' OR t.title LIKE '%Manhunt%' OR t.title LIKE '%BTK%'
+          OR t.title LIKE '%Night Stalker%' OR t.title LIKE '%Dahmer%' OR t.title LIKE '%Bundy%'
+          OR t.overview LIKE '%serial killer%')`,
+      ],
+      orderBy: 't.quality_score DESC, t.effective_rating DESC',
+    })
+  );
+
+  push(
+    'tc-missing',
+    'Missing & Unsolved',
+    'Disappearances, cold cases and open questions',
+    queryExcluding({
+      extraWhere: [
+        `(t.title LIKE '%Missing%' OR t.title LIKE '%Disappear%' OR t.title LIKE '%Vanished%'
+          OR t.title LIKE '%Unsolved%' OR t.title LIKE '%Cold Case%' OR t.title LIKE '%Who Killed%'
+          OR t.title LIKE '%Lost Daughter%'
+          OR t.overview LIKE '%disappear%' OR t.overview LIKE '%unsolved%')`,
+      ],
+      orderBy: 't.quality_score DESC, t.effective_rating DESC',
+    })
+  );
+
+  push(
+    'tc-scam',
+    'Scams, Cons & Heists',
+    'Fraudsters, grifters and impossible robberies',
+    queryExcluding({
+      extraWhere: [
+        `(t.title LIKE '%Scam%' OR t.title LIKE '%Con %' OR t.title LIKE '%Heist%'
+          OR t.title LIKE '%Swindler%' OR t.title LIKE '%Fraud%' OR t.title LIKE '%Rob%'
+          OR t.title LIKE '%Crypto%' OR t.title LIKE '%Hustler%' OR t.title LIKE '%Dirty Money%'
+          OR t.title LIKE '%Billionaires%' OR t.title LIKE '%Grifter%'
+          OR t.overview LIKE '%fraud%' OR t.overview LIKE '%scam%')`,
+      ],
+      orderBy: 't.quality_score DESC, t.effective_rating DESC',
+    })
+  );
+
+  push(
+    'tc-courtroom',
+    'Trials & Verdicts',
+    'Courtroom showdowns and miscarriages of justice',
+    queryExcluding({
+      extraWhere: [
+        `(t.title LIKE '%Trial%' OR t.title LIKE '%Verdict%' OR t.title LIKE '%Convicted%'
+          OR t.title LIKE '%Court%' OR t.title LIKE '%Forensic%'
+          OR t.overview LIKE '%trial%' OR t.overview LIKE '%convict%')`,
+      ],
+      orderBy: 't.quality_score DESC, t.effective_rating DESC',
+    })
+  );
+
+  const counts = db
+    .prepare(
+      `SELECT
+        SUM(CASE WHEN t.media_type = 'series' THEN 1 ELSE 0 END) AS series,
+        SUM(CASE WHEN t.media_type = 'movie' THEN 1 ELSE 0 END) AS movies,
+        COUNT(*) AS total
+      FROM titles t WHERE t.genres_json LIKE '%"Documentary"%' AND t.genres_json LIKE '%"Crime"%'`
+    )
+    .get();
+
+  return { hero, shelves, counts: counts || { series: 0, movies: 0, total: 0 } };
 }
 
 export function getAllGenres() {

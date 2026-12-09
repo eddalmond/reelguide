@@ -13,6 +13,7 @@ async function request(url, options = {}) {
 export const api = {
   getStatus: () => request('/api/status'),
   getHome: (type = 'all') => request(`/api/home?type=${encodeURIComponent(type)}`),
+  getTrueCrime: () => request('/api/true-crime'),
   browse: (params = {}) => {
     const sp = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {

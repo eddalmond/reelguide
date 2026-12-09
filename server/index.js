@@ -13,6 +13,7 @@ import {
 } from './tmdbSync.js';
 import {
   getHomeShelves,
+  getTrueCrimeHome,
   browseCatalog,
   getTitleDetailRow,
   getTitleSources,
@@ -102,6 +103,11 @@ app.get('/api/status', (req, res) => {
 app.get('/api/home', (req, res) => {
   const mediaType = ['all', 'movie', 'series'].includes(req.query.type) ? req.query.type : 'all';
   res.json(getHomeShelves({ mediaType }));
+});
+
+// --- True Crime Tab ---
+app.get('/api/true-crime', (req, res) => {
+  res.json(getTrueCrimeHome());
 });
 
 // --- Full Browse / Search / Filter ---

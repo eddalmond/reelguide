@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Skull,
   Sparkles,
   Star,
   X,
@@ -20,6 +21,7 @@ import {
 import { api } from './api.js';
 import { ShelfRow } from './components/ShelfRow.jsx';
 import { BrowseView } from './components/BrowseView.jsx';
+import { TrueCrimeView } from './components/TrueCrimeView.jsx';
 import { TonightsPick } from './components/TonightsPick.jsx';
 import { TitleModal } from './components/TitleModal.jsx';
 import { SettingsModal } from './components/SettingsModal.jsx';
@@ -47,6 +49,7 @@ export default function App() {
     yearTo: '',
     only4k: '',
     onlyIndie: '',
+    trueCrime: '',
     hideWatched: 'true',
     sort: 'quality',
     page: 1,
@@ -197,6 +200,7 @@ export default function App() {
             {[
               { id: 'home', label: 'Discover', icon: Compass },
               { id: 'browse', label: 'Browse', icon: Film },
+              { id: 'truecrime', label: 'True Crime', icon: Skull },
               { id: 'pick', label: "Tonight's Pick", icon: Dices },
               {
                 id: 'watchlist',
@@ -525,6 +529,31 @@ export default function App() {
               </div>
             )}
           </div>
+        ) : view === 'truecrime' ? (
+          <TrueCrimeView
+            onSelectTitle={(item) => setSelectedTitleId(item.id)}
+            onQuickAction={handleQuickAction}
+            refreshToken={refreshToken}
+            onBrowseAll={() => {
+              setSearchInput('');
+              setFilters({
+                q: '',
+                type: 'all',
+                genre: '',
+                minRating: '',
+                yearFrom: '',
+                yearTo: '',
+                only4k: '',
+                onlyIndie: '',
+                trueCrime: 'true',
+                hideWatched: 'true',
+                sort: 'quality',
+                page: 1,
+              });
+              setView('browse');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
         ) : view === 'pick' ? (
           <TonightsPick
             onSelectTitle={(item) => setSelectedTitleId(item.id)}
